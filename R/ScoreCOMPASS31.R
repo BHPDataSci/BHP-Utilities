@@ -601,69 +601,30 @@ ScoreCOMPASS31 <- function(
 
     # Gastrointestinal
     #
-    # Explicitly retain all four diarrhea and constipation
-    # branching combinations.
+    # COVIDBRAIN field 1382 repeated the no/yes condition and missed yes/yes.
+    # The previous R version covered all four combinations. Score each symptom
+    # independently so both contribute without maintaining four separate sums.
+    # Q12-Q15 always count. A no skips only that symptom's follow-ups.
+    # A missing or invalid screen, or a missing required answer, leaves GI
+    # and the total unknown. Do not replace those missing values with zero.
 
-    compass_gi = dplyr::case_when(
+    compass_gi = (
+      compass12_rs + compass13 + compass14 + compass15 +
 
-      compass16 == 0 &
-        compass20 == 0 ~
-        (
-          compass12_rs +
-          compass13 +
-          compass14 +
-          compass15 +
-          compass16 +
-          compass20
-        ) * (25 / 28),
+      # Q16 asks about diarrhea. A yes earns one point plus Q17-Q19.
+      dplyr::case_when(
+        compass16 == 0 ~ 0,
+        compass16 == 1 ~ 1 + compass17 + compass18 + compass19_rs,
+        TRUE ~ NA_real_
+      ) +
 
-      compass16 == 1 &
-        compass20 == 0 ~
-        (
-          compass12_rs +
-          compass13 +
-          compass14 +
-          compass15 +
-          compass16 +
-          compass17 +
-          compass18 +
-          compass19_rs +
-          compass20
-        ) * (25 / 28),
-
-      compass16 == 0 &
-        compass20 == 1 ~
-        (
-          compass12_rs +
-          compass13 +
-          compass14 +
-          compass15 +
-          compass16 +
-          compass20 +
-          compass21 +
-          compass22 +
-          compass23_rs
-        ) * (25 / 28),
-
-      compass16 == 1 &
-        compass20 == 1 ~
-        (
-          compass12_rs +
-          compass13 +
-          compass14 +
-          compass15 +
-          compass16 +
-          compass17 +
-          compass18 +
-          compass19_rs +
-          compass20 +
-          compass21 +
-          compass22 +
-          compass23_rs
-        ) * (25 / 28),
-
-      TRUE ~ NA_real_
-    ),
+      # Q20 asks about constipation, even if Q16 was also yes.
+      dplyr::case_when(
+        compass20 == 0 ~ 0,
+        compass20 == 1 ~ 1 + compass21 + compass22 + compass23_rs,
+        TRUE ~ NA_real_
+      )
+    ) * (25 / 28),
 
 
     # Bladder

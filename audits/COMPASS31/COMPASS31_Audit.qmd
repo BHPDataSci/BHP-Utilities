@@ -1,0 +1,842 @@
+---
+title: "COMPASS 31 scoring audit"
+subtitle: "COVIDBRAIN • Raw responses, score recovery and analysis eligibility"
+author: "Raha Dastgheyb"
+title-block-banner: true
+date: "last-modified"
+format:
+  html:
+    embed-resources: true
+    toc: true
+    toc-location: left
+    smooth-scroll: true
+    theme: zephyr
+    code-fold: true
+execute:
+  echo: false
+  message: false
+  warning: false
+  cache: false
+---
+
+```{r}
+#| label: LoadPackages
+library(dplyr)
+library(here)
+library(knitr)
+```
+
+```{r}
+#| label: LoadData
+fn_Scorer <- here::here("R", "ScoreCOMPASS31.R")
+# Keep the audit tied to the original code and its numbered excerpts.
+if (unname(tools::md5sum(fn_Scorer)) != "1f165514847ce04c5158685ce46f1b3a") {
+  fn_Scorer <- tempfile(fileext = ".R")
+  status <- system2("git", c("-C", shQuote(here::here()),
+    "show", "d58f71ab7ee917fefdd30af22536340ba2868f88:R/ScoreCOMPASS31.R"),
+    stdout = fn_Scorer)
+  stopifnot(status == 0)
+}
+scorer_version <- unname(tools::md5sum(fn_Scorer))
+stopifnot(scorer_version == "1f165514847ce04c5158685ce46f1b3a")
+source(fn_Scorer, local = TRUE)
+```
+
+::: callout-note
+We tested made-up responses, so the results show what can go wrong. They cannot tell us how many people were affected. No participant records or scoring rules were changed.
+
+:::
+
+# What we can use
+
+**Recalculate scores from the original answers.** The old REDCap total leaves out every digestive symptom. The usual R calculation fixes that problem and two others. Before using a score, check that the answers are possible, complete and consistent.
+
+**Keep usable parts of a form.** For example, if a required eye answer is missing, we may still be able to use the bladder score. We should leave the overall score blank until we can resolve the missing answer.
+
+The questionnaire groups 31 questions into six areas, called *domains*. Each area contributes a different number of points to the 100-point total. GI means gastrointestinal, or digestive. A *follow-up* is a question that appears because of an earlier answer. A blank can be correct when the person was supposed to skip that question.
+
+| ID | Earliest demonstrable source | Consequence and recovery |
+|---|---|---|
+| C01 · Critical | Local field 1394, `compass_tot` | Omits `compass_gi` entirely. Even a correct GI result never contributes. Loss of 0–25 points from this omission alone. Recompute the full total from validated inputs. |
+| C02 · High | Local field 1382, `compass_gi` | Final condition repeats Q16=0 and Q20=1. The expression for both positive is unreachable. Both yes returns blank even with complete follow-ups. Recompute from Q12–23. |
+| C03 · High | Local field 1356, `compass6` | First checked site ends the nested IF. Both sites yield one point instead of two. Loss of one raw point, about 0.833 weighted. Recover from both checkbox columns. Field 1359 inherits this error. |
+| C04 · Low | Local 1359, 1366, 1382, 1386, 1393 and Florida domain multipliers | Truncated coefficients produce small differences. Preserve the scoring version and use exact ratios consistently for new analyses. |
+
+**The form can collect both sets of bowel answers.** The mistake happens when REDCap adds them up. It checks the same combination twice and never checks for two yes answers. A separate mistake leaves the entire digestive score out of the total. Simply adding the old digestive score back would still leave two errors.
+
+For someone who selects the highest-scoring answer to every question, the old local formula gives **74.16 out of 100**. Florida’s formula gives **99.99** and the usual R calculation gives **100**. The small Florida difference comes from rounding. These examples come from the formulas.
+
+::: {.callout-note collapse="true"}
+## Check the arithmetic and the three REDCap errors
+
+- **C01** — Field 1394 adds `[compass_orthstat]+[compass_vasmot]+[compass_secmot]+[compass_bladder]+[compass_pupmot]`. There are five scores here. The missing sixth is `[compass_gi]`.
+- **C02** — Field 1382 uses `[compass16]=0 and [compass20]=1` twice. The last test should check `[compass16]=1 and [compass20]=1` so both sets of follow-ups count.
+- **C03** — Field 1356 starts with `if([compass6cat(1)] = '1',1, if([compass6cat(2)] = '1',1,`. Once hands are checked, the answer is already one. Feet never add a second point.
+
+The local maximum is 40 + 5 × 0.8333 + 7 × 2.1428571 + 9 × 1.111 + 15 × 0.333 = 74.1604997. Florida gives 99.9937985.
+:::
+
+# How we checked the scoring
+
+- [Sletten et al., 2012, scoring methods and Table 3](https://pmc.ncbi.nlm.nih.gov/articles/PMC3541923/) establish one point per affected site, response families and domain maxima. The article gives selected bodily change examples. Its raw total of 75 is not the weighted endpoint.
+- [Okdahl et al., supplementary material 3, questionnaire and scoring key](https://bmjopen.bmj.com/content/bmjopen/11/1/e038677/DC3/embed/inline-supplementary-material-3.pdf?download=true) supplies explicit skips, intermediate response values and the six-domain sum. This is an independent implementation. Its Q8 table lists an extra code 6 absent from the five choices. The page break after Q11 option 4 leaves a confusing continuation for 5–7. Use the original course rule and both dictionaries for those zero-point answers. No scoring correction superseding the original was identified in the search.
+- **Local** — COMPASS31_COVIDBRAINCOVIDBRAIN.pdf, four pages dated Dec 22, 2026 (MD5 `3e8269abb301fecc9e8a2ce25ed327a1`), and pasted dictionary (MD5 `bfbd5b6434fdae9d3293fc60a5543e7f`). The PDF shows calculated fields marked hidden from survey in the dictionary. It is a print layout, not a historical display log.
+- **Florida** — COMPASS31_2026-12-21_0918, instrument.csv (MD5 `55a09d5b639cf28fcf23557f3a72ff2d`), OriginID.txt identifies redcap.ctsi.ufl.edu. Survey settings allow returning. The extra file lists a stop action for agree_yn, absent from the instrument. Its effect cannot be inferred. No scoring instruction comes from those settings.
+- **R** — R/ScoreCOMPASS31.R, MD5 `r scorer_version`. The numbered excerpts show the exact code tested. Expand each note to read the code and what it does. Florida and local formulas were inspected statically. Only R was executed. Project history, requiredness in the local live survey, blank comparisons, retained hidden responses and actual participant impact remain unverified.
+
+# How each answer earns points
+
+The PDF, pasted questions and Florida instrument align in substantive wording, order, recall periods and response meanings for all 31 core items. Q8 uses five years. Q1, 4, 5, 12–16, 20, 24–27 and 29 explicitly use the past year. Other items use the current question or parent context. Both dictionaries share the Q10 grammatical error. Florida adds five required monthly counts when frequency is coded 3. These counts do not enter the published scoring key.
+
+Read vectors left to right in displayed answer order. For yes/no the order is yes then no. Florida fields use compass31_ plus the two-digit item number and consecutive codes starting at 1. Q6 uses separate binary indicators in both exports. Points apply to the published key, Florida and standard R on valid paths. Local scoring matches except C03 at item level and C01–02 at aggregation. The field column is the exact local R input suffix after compass. The number in parentheses is the dictionary field ID.
+
+```{r}
+#| label: ItemKey
+items <- 1:31
+domains <- c("Orthostatic intolerance","Vasomotor","Secretomotor","Gastrointestinal","Bladder","Pupillomotor")
+group <- rep(1:6, c(4,3,4,12,3,5))
+raw_max <- c(10,6,7,28,9,15)
+weighted_max <- c(40,5,15,25,10,5)
+weights <- weighted_max / raw_max
+legacy <- c(4,.8333,2.1428571,.8928571,1.111,.333)
+vars_Scores <- paste0("compass_",c("orthstat","vasmot","secmot","gi","bladder","pupmot","tot"))
+suffix <- as.character(items)
+suffix[c(4,7,8,11,12,19,23,31)] <- paste0(c(4,7,8,11,12,19,23,31),"raw")
+suffix[6] <- "6cat"
+vars_Raw <- paste0("compass",suffix)
+field <- c(1348:1351,1354,1355,1357,1360,1362:1364,1367,1369:1375,1377:1380,1383:1385,1387:1391)
+labels <- c("Standing symptoms","Standing frequency","Standing severity","Standing course",
+"Skin color change","Hands and feet","Color change course","Sweating change","Dry eyes","Dry mouth","Dryness course",
+"Speed of fullness","Persistent fullness","Vomiting","Cramping","Diarrhea","Diarrhea frequency","Diarrhea severity","Diarrhea course",
+"Constipation","Constipation frequency","Constipation severity","Constipation course","Loss of control","Difficulty voiding","Incomplete emptying",
+"Light sensitivity","Light severity","Focusing difficulty","Focus severity","Eye symptom course")
+binary <- c(1,5,9,10,16,20)
+frequency <- c(2,17,21,24:27,29)
+severity <- c(3,18,22,28,30)
+course <- c(4,7,19,23)
+key <- vector("list",31)
+key[binary] <- list(c(1,0))
+key[frequency] <- list(0:3)
+key[severity] <- list(1:3)
+key[course] <- list(c(3,2,1,0,0,0))
+key[[6]] <- 0:2
+key[[8]] <- c(1,0,0,1,2)
+key[c(11,31)] <- list(c(0,3,2,1,0,0,0))
+key[[12]] <- c(2,1,0,0,0)
+key[13:15] <- list(0:2)
+codes <- lapply(key,seq_along)
+direct <- c(binary,frequency,severity,13:15,6)
+codes[direct] <- key[direct]
+parent <- rep(NA_integer_,31)
+parent[c(2:4,6:7,17:19,21:23,28,30)] <- rep(c(1,5,16,20,27,29),c(3,2,3,3,1,1))
+FormatVector <- function(x) paste(x,collapse = " ")
+df_Key <- data.frame(Item = items, Page = rep(1:4,c(7,9,10,5)), Measure = labels,
+  Field = paste0(suffix," (",field,")"), Local = sapply(codes, FormatVector),
+  Florida = paste0("1–",lengths(key)), Points = sapply(key,FormatVector),
+  Eligibility = ifelse(is.na(parent),"Always",paste0("Q",parent," > 0")))
+df_Key[6,5:7] <- c("___1, ___2","1, 2","1 per site")
+stopifnot(length(unique(field)) == 31, !anyDuplicated(vars_Raw))
+kable(df_Key)
+```
+
+Q2, 17 and 21 begin at rarely. Q24–27 and 29 begin at never. Both scales start at zero. Severity starts at one. Course starts at much worse, except Q11 and Q31 insert no symptoms first. Sweating runs from much more to much less. Fullness runs from much faster to much slower. Do not reverse these scales mechanically. Some answers need to be converted to points. Others already use the right numbers.
+
+::: {.callout-note collapse="true"}
+## See examples of both kinds of answer
+
+Q4 asks how symptoms have changed. A 1 means much worse and earns three points. Improving or resolved symptoms earn zero.
+
+```text
+445  compass4_rs = dplyr::case_when(
+446    compass4raw == 1 ~ 3,
+447    compass4raw == 2 ~ 2,
+448    compass4raw == 3 ~ 1,
+449    compass4raw %in% 4:6 ~ 0,
+450    TRUE ~ NA_real_
+451  ),
+```
+
+The bladder answers already represent points, so the function adds them directly.
+
+```text
+671  compass_bladder =
+672    (
+673      compass24 +
+674      compass25 +
+675      compass26
+676    ) * (10 / 9),
+```
+:::
+
+
+```{r}
+#| label: DomainWeights
+kable(data.frame(Domain = domains, Questions = c("1–4","5–7","8–11","12–23","24–26","27–31"),
+  Raw = raw_max, Weighted = weighted_max, Ratio = paste(weighted_max,raw_max,sep = "/"),
+  Decimal = legacy, Shortfall = weighted_max - raw_max * legacy),digits = 8)
+```
+
+Shortfall is the maximum difference from multiplier precision alone. All scales start at zero. Use unrounded values for calculations. If exact replication of a historical decimal convention is needed, store it separately.
+
+# When should a question appear?
+
+| Parent | Eligible follow-ups | Local display | Florida display | When negative |
+|---|---|---|---|---|
+| Q1 | 2–4 | 1 | excludes 2 | OI zero |
+| Q5 | 6–7 | 1 | excludes 2 | Vasomotor zero |
+| Q16 | 17–19 | 1 | excludes 2 | Omit diarrhea block |
+| Q20 | 21–23 | 1 | excludes 2 | Omit constipation block |
+| Q27 | 28 | 1–3 | excludes 1 | Omit light severity |
+| Q29 | 30 | 1–3 | excludes 1 | Omit focus severity |
+
+All six routes agree on valid inputs. Q11 and Q31 remain available even after negative screens. A missing Q31 is not a documented skip. At Q16/Q20, 00 includes only base items, 10 adds diarrhea, 01 adds constipation and 11 adds both. The R function includes all four possibilities. At Q27/Q29, only positive screens add their respective severity. All four combinations retain Q31.
+
+::: {.callout-note collapse="true"}
+## See how the R function handles follow-up questions
+
+When both bowel answers are yes, the calculation includes both sets of follow-up answers. Multiplying by 25/28 puts the result on a 25-point scale.
+
+```text
+648  compass16 == 1 &
+649    compass20 == 1 ~
+650    (
+651      compass12_rs +
+652      compass13 +
+653      compass14 +
+654      compass15 +
+655      compass16 +
+656      compass17 +
+657      compass18 +
+658      compass19_rs +
+659      compass20 +
+660      compass21 +
+661      compass22 +
+662      compass23_rs
+663    ) * (25 / 28),
+```
+
+If neither eye problem was reported, the function skips both severity questions but still counts the final question about changes over time.
+
+```text
+683  compass27 == 0 &
+684    compass29 == 0 ~
+685    (
+686      compass27 +
+687      compass29 +
+688      compass31_rs
+689    ) * (5 / 15),
+```
+
+If both eye problems were reported, the function counts both severity answers as well.
+
+```text
+709  compass27 >= 1 &
+710    compass29 >= 1 ~
+711    (
+712      compass27 +
+713      compass28 +
+714      compass29 +
+715      compass30 +
+716      compass31_rs
+717    ) * (5 / 15),
+```
+:::
+
+
+**F01 · Moderate, Florida instrument.csv.** Exclusion predicates can admit unexpected or blank codes depending on runtime handling. Fields 17b, 21b, 24b, 25b and 26b exclude 1, 2 and 4 instead of requiring 3. The first two lack an explicit ancestor guard. Require the intended positive code and relevant ancestor. Preview blank, backtracking and changed answers in a sandbox before importing. No equivalent extra fields are needed for local scoring.
+
+**F02 · High if reused for incomplete forms.** Florida sums independent item IF expressions with zero fallbacks. Missing required responses can disappear into zeros and retained hidden answers can contribute. Its Q8 code 6 fallback has no matching choice. Local arithmetic and R should be checked separately from these defaults. Renaming Florida columns alone cannot convert their values. For example Florida code 2 for Q9 means no, while adding 2 locally would exceed the allowed item score.
+
+No eligible local question was demonstrably suppressed by these supplied rules. For a missing parent, eligibility remains unknown. For a changed parent with populated children, review the history before accepting either answer. A collection loss can only be assigned after checking the deployed version and available records.
+
+# Testing with made-up answers
+
+We calculated expected scores separately, then compared them with the R results. Each test checks six symptom scores and one total. A match can mean both methods correctly left the same score blank.
+
+We counted how many body sites were selected. We split that count into the hands and feet boxes before calling R. A no answer skips the related follow-up questions. A missing or invalid eligible answer leaves its domain unavailable. This conservative completeness rule is an audit policy. No missing-data imputation rule was established by the cited sources.
+
+```{r}
+#| label: ReferenceCalculations
+#| echo: true
+ApplySkips <- function(x) {
+  skip <- !is.na(parent) & x[parent] == 0
+  x[which(skip)] <- NA_real_
+  x
+}
+Reference <- function(x) {
+  points <- vapply(items, function(i) {
+    p <- parent[i]
+    if (!is.na(p)) {
+      if (!x[p] %in% codes[[p]]) return(NA_real_)
+      if (x[p] == 0) return(0)
+    }
+    key[[i]][match(x[i], codes[[i]])]
+  }, numeric(1))
+  values <- vapply(1:6, function(j) sum(points[group == j]), numeric(1)) * weights
+  c(values,sum(values))
+}
+ExpandSites <- function(x) {
+  names(x) <- vars_Raw
+  c(x[1:5],compass6cat___1 = as.numeric(x[6] >= 1),
+    compass6cat___2 = as.numeric(x[6] == 2), x[7:31])
+}
+high <- vapply(items,function(i) codes[[i]][which.max(key[[i]])],numeric(1))
+low <- ApplySkips(vapply(items,function(i) codes[[i]][which.min(key[[i]])],numeric(1)))
+low[8] <- 3
+low[12] <- 3
+stopifnot(all(Reference(low) == 0),all(abs(Reference(high) - c(weighted_max,100)) < 1e-8))
+cases <- list(Minimum = low,Maximum = high)
+for (j in 1:6) {
+  x <- low
+  x[group == j] <- high[group == j]
+  cases[[domains[j]]] <- x
+}
+for (i in items) {
+  for (value in codes[[i]]) {
+    x <- high
+    x[i] <- value
+    cases[[paste0("Q",i," code ",value)]] <- ApplySkips(x)
+  }
+  x <- high
+  x[i] <- NA_real_
+  cases[[paste0("Q",i," blank")]] <- x
+}
+for (a in 0:1) for (b in 0:1) {
+  x <- high
+  x[c(16,20,27,29)] <- c(a,b,a,b)
+  if (a + b == 0) x[31] <- 1
+  cases[[paste("Paired branches",a,b)]] <- ApplySkips(x)
+}
+for (p in unique(na.omit(parent))) {
+  x <- high
+  x[p] <- 0
+  cases[[paste("Retained children Q",p)]] <- x
+}
+cases[["Blank form"]] <- rep(NA_real_,31)
+cases[["Blank bladder"]] <- replace(high,24:26,NA_real_)
+df_Raw <- as.data.frame(do.call(rbind,lapply(cases,ExpandSites)))
+expected <- t(vapply(cases,Reference,numeric(7)))
+df_Raw["Feet only",] <- df_Raw["Q6 code 1",]
+df_Raw["Feet only",6:7] <- c(0,1)
+df_Raw["Missing foot indicator",] <- df_Raw["Maximum",]
+df_Raw["Missing foot indicator",7] <- NA_real_
+df_Raw["Checkbox defaults only",] <- df_Raw["Blank form",]
+df_Raw["Checkbox defaults only",6:7] <- 0
+expected <- rbind(expected,expected["Q6 code 1",],expected["Q6 blank",],rep(NA_real_,7))
+df_Raw$case_id <- rownames(df_Raw)
+df_Scored <- ScoreCOMPASS31(df_Raw,include_item_scores = TRUE)
+observed <- as.matrix(df_Scored[vars_Scores])
+EqualScore <- function(x,y) {
+  (is.na(x) & is.na(y)) | (!is.na(x) & !is.na(y) & abs(x-y) < 1e-8)
+}
+matches <- EqualScore(observed,expected)
+stopifnot(identical(df_Scored$case_id,df_Raw$case_id),
+  all(df_Scored$compass_data_available_yn[df_Raw$case_id %in% c("Blank form","Checkbox defaults only")] == 0))
+```
+
+**`r sum(matches)` of `r length(matches)` standard comparisons matched** across `r nrow(df_Raw)` synthetic rows. These check arithmetic and missingness, not clinical eligibility. Some deliberately contradictory rows still have calculable values. The table below includes all eligible code alternatives, structural skips, one blank per item, retained children, isolated domains and full forms. Q6 codes 0–2 here mean the number selected. Several scenarios exercise the same pattern.
+
+```{r}
+#| label: ValidationSummary
+kable(data.frame(Measure = c(domains,"Total"),Matched = colSums(matches),
+  MissingExpected = colSums(is.na(expected)), Differences = colSums(!matches)),row.names = FALSE)
+```
+
+::: {.callout-note collapse="true"}
+## Full expected and observed results
+
+Each cell shows expected / observed. A dash means missing. OI, VM, SM, GI, BL and PM follow domain order above.
+
+```{r}
+#| label: CaseResults
+Display <- function(x) ifelse(is.na(x),"–",format(round(x,4),trim = TRUE))
+df_Check <- data.frame(Case = df_Raw$case_id)
+for (j in 1:7) {
+  df_Check[[c("OI","VM","SM","GI","BL","PM","Total")[j]]] <-
+    paste(Display(expected[,j]),Display(observed[,j]),sep = " / ")
+}
+kable(df_Check)
+```
+:::
+
+## What happens if an answer is missing, impossible or conflicts with another answer?
+
+```{r}
+#| label: StressTests
+df_Probe <- df_Raw[rep(1,10),]
+df_Probe$case_id <- c("Q24 outside scale","Q24 fractional","Q9 outside scale",
+ "Q5 no with Q6 and Q7","Both sites","Both bowel screens","No site, Q7 blank",
+ "Eye conflict, Q28 blank","Q8 invalid","Valid no symptoms")
+df_Probe$compass24[1:2] <- c(4,0.5)
+df_Probe$compass9[3] <- 2
+df_Probe$compass6cat___1[4:5] <- 1
+df_Probe$compass6cat___2[5] <- 1
+df_Probe$compass6cat___2[c(4,7)] <- 0
+df_Probe$compass6cat___1[7] <- 0
+df_Probe$compass7raw[4:5] <- 1
+df_Probe$compass5[c(5,7)] <- 1
+df_Probe[6,vars_Raw[16:23]] <- as.list(high[16:23])
+df_Probe$compass27[8] <- 2
+df_Probe$compass8raw[9] <- 6
+df_Result <- ScoreCOMPASS31(df_Probe)
+kable(data.frame(Case = df_Result$case_id,Standard = df_Result$compass_tot,
+  Strict = df_Result$compass_tot_strict,Complete = df_Result$compass_score_complete_yn,
+  AnyIssue = df_Result$flag_any_compass_issue),digits = 4,row.names = FALSE)
+```
+
+```{r}
+#| label: InputContracts
+df_One <- df_Raw[2,1:32]
+Rejects <- function(x) inherits(try(ScoreCOMPASS31(x),silent = TRUE),"try-error")
+df_Label <- df_One
+df_Label$compass1 <- "Yes"
+df_Duplicate <- df_One
+names(df_Duplicate)[2] <- names(df_Duplicate)[1]
+df_Old <- df_One
+df_Old$compass_tot <- -99
+df_Old$compass4 <- -99
+df_New <- ScoreCOMPASS31(df_Old)
+checks <- c(
+  "Numeric strings score 100" = abs(ScoreCOMPASS31(as.data.frame(lapply(df_One,as.character)))$compass_tot - 100) < 1e-8,
+  "Numeric factor labels score 100" = abs(ScoreCOMPASS31(as.data.frame(lapply(df_One,factor)))$compass_tot - 100) < 1e-8,
+  "Text labels rejected" = Rejects(df_Label),
+  "Missing column rejected" = Rejects(df_One[,-1]),
+  "Duplicate names rejected" = Rejects(df_Duplicate),
+  "Legacy total replaced and old item removed in output" = abs(df_New$compass_tot - 100) < 1e-8 && !"compass4" %in% names(df_New),
+  "Input object retained" = df_Old$compass_tot == -99,
+  "Single versus batch maximum agrees" = all(EqualScore(as.matrix(df_New[vars_Scores]),observed[2,])))
+kable(data.frame(Check = names(checks),Confirmed = unname(checks)))
+```
+
+# What the R function does and where it needs work
+
+## What the R function already gets right
+
+Use the original number codes before replacing them with words like “Yes.” The function checks that the required columns exist and keeps the original answers in the same order. It counts both hands and feet, includes all six symptom groups and leaves the usual total blank if a required score is missing.
+
+::: {.callout-note collapse="true"}
+## See how the function protects answers and adds scores
+
+If two questions point to the same column, the function stops. Otherwise one answer could count twice.
+
+```text
+158  if (anyDuplicated(unname(column_map))) {
+159    stop(
+160      "Multiple COMPASS items map to the same input column.",
+161      call. = FALSE
+162    )
+163  }
+```
+
+If an answer cannot be read as a number, scoring stops and identifies the column.
+
+```text
+204  if (any(failed_conversion)) {
+205  
+206    stop(
+207      "Column `", column_name,
+208      "` contains nonnumeric responses. ",
+209      "Use raw response codes before scoring. Examples: ",
+```
+
+For someone reporting color changes, each checked site adds one point. A missing checkbox stays unknown.
+
+```text
+455  compass6_rs = dplyr::case_when(
+456    compass5 == 0 ~ NA_real_,
+457    compass5 == 1 &
+458      compass6cat___1 %in% 0:1 &
+459      compass6cat___2 %in% 0:1 ~
+460      compass6cat___1 + compass6cat___2,
+461    TRUE ~ NA_real_
+462  ),
+```
+
+The plus signs add all six scores, including digestion. A missing value carries through to the total.
+
+```text
+789  compass_tot =
+790    compass_orthstat +
+791    compass_vasmot +
+792    compass_secmot +
+793    compass_gi +
+794    compass_bladder +
+795    compass_pupmot,
+```
+
+Unchecked boxes can appear as zeros on a blank form. The function looks for another answer before counting the form as started.
+
+```text
+813  vars_Availability <- setdiff(
+814    vars_COMPASSRaw,
+815    c(
+816      "compass6cat___1",
+817      "compass6cat___2"
+818    )
+819  )
+820  
+821  df_COMPASS$compass_data_available_yn <-
+822    as.integer(
+823      rowSums(
+824        !is.na(df_COMPASS[vars_Availability])
+825      ) > 0
+826    )
+```
+
+The function checks the number of rows and compares each original answer column with the returned column, in order.
+
+```text
+1081  if (nrow(df_Output) != nrow(data)) {
+1082  
+1083    stop(
+1084      "COMPASS scoring changed the number of rows.",
+1085      call. = FALSE
+1086    )
+1087  }
+1088  
+1089  for (variable_name in unname(column_map)) {
+1090  
+1091    if (!identical(
+1092      df_Output[[variable_name]],
+1093      data[[variable_name]]
+1094    )) {
+1095  
+1096      stop(
+1097        "Raw COMPASS response was modified: ",
+1098        variable_name,
+1099        call. = FALSE
+```
+:::
+
+## R01 · High priority · An impossible answer can look normal
+
+Q24 allows answers from 0 to 3. In the test, entering **4** produced a bladder score of **4.44 out of 10**. The function marked the form complete and raised no flag. The final score looks reasonable even though the answer was impossible.
+
+**Suggested change.** Check each answer against the choices for that question before adding anything. Flag impossible numbers separately from blanks. Withhold the affected score until the original answer is verified. Test Q24 with 4 and 0.5, Q9 with 2 and Q8 with 6.
+
+::: {.callout-note collapse="true"}
+## See why the invalid answer passes
+
+A number passes through unchanged. The function has not checked whether this question allows it.
+
+```text
+185  if (is.numeric(x)) {
+186    return(as.numeric(x))
+187  }
+```
+
+For standing symptoms, any value of 1 or more takes the yes path. Only 1 means yes.
+
+```text
+536  compass1 >= 1 ~
+537    (
+538      compass1 +
+539      compass2 +
+540      compass3 +
+541      compass4_rs
+542    ) * (40 / 10),
+```
+
+The function adds Q9 and Q10 directly. A 2 can contribute two points even though these are yes/no questions.
+
+```text
+593  compass_secmot =
+594    (
+595      compass8_rs +
+596      compass9 +
+597      compass10 +
+598      compass11_rs
+599    ) * (15 / 7),
+```
+
+The function adds the three bladder answers and multiplies by 10/9. With 4, 0 and 0, that gives 4.44.
+
+```text
+671  compass_bladder =
+672    (
+673      compass24 +
+674      compass25 +
+675      compass26
+676    ) * (10 / 9),
+```
+
+This warning checks the finished score against its limits. It cannot catch an incorrect answer that still gives a score within the limits.
+
+```text
+868  invalid_score <-
+869    !is.na(x) &
+870    (
+871      x < -tolerance |
+872      x > score_maximums[[variable_name]] + tolerance
+873    )
+874  
+875  if (any(invalid_score)) {
+876  
+877    warning(
+```
+:::
+
+## R02 · High priority · A flag can mean the answers are valid
+
+Someone can report color changes in both hands and feet. Someone can also have had both diarrhea and constipation in the past year. Both patterns were difficult for the old REDCap formulas, but both are valid. **Discarding everyone with a flag could remove people with more symptoms.**
+
+**Suggested change.** Keep a separate note for scores repaired from the old formulas. Confirm that both patterns remain eligible when the rest of the answers are complete and consistent.
+
+::: {.callout-note collapse="true"}
+## See which valid answers trigger the flag
+
+This marks people who selected both sites.
+
+```text
+349  flag_vasmot_both_locations =
+350    !is.na(compass6cat___1) &
+351    compass6cat___1 == 1 &
+352    !is.na(compass6cat___2) &
+353    compass6cat___2 == 1,
+```
+
+This marks people who answered yes to both bowel questions.
+
+```text
+381  flag_gi_yes_yes_branch =
+382    !is.na(compass16) &
+383    compass16 == 1 &
+384    !is.na(compass20) &
+385    compass20 == 1,
+```
+
+The vertical bars mean “or.” Either pattern turns on the same general warning used for conflicting answers.
+
+```text
+424  flag_any_compass_issue =
+425    flag_orthstat_followup_after_no |
+426    flag_vasmot_yes_no_location |
+427    flag_vasmot_both_locations |
+428    flag_secmot_item11_contradicts_9_10 |
+429    flag_gi_diarrhea_followup_after_no |
+430    flag_gi_constipation_followup_after_no |
+```
+:::
+
+## R03 · High priority · A missing answer can turn into zero
+
+The function returns a second score called “strict.” In two tests, the usual total was missing, but this second total was **zero**. Zero suggests no symptoms. In each case, the person had reported symptoms and a follow-up answer was missing.
+
+**Suggested change.** Keep the strict score separate. Do not use it to fill a gap in the usual score. Test both examples again and report which answers the alternate calculation sets aside.
+
+::: {.callout-note collapse="true"}
+## See how the strict score changes answers
+
+If Q5 says yes but neither site is checked, this rule treats Q5 as no. It then gives zero even if Q7 is blank.
+
+```text
+569  compass5_strict = dplyr::case_when(
+570    compass5 == 1 &
+571      compass6cat___1 == 0 &
+572      compass6cat___2 == 0 ~ 0,
+573  
+574    TRUE ~ compass5
+575  ),
+576  
+577  compass_vasmot_strict = dplyr::case_when(
+578    compass5_strict == 0 ~ 0,
+```
+
+This detects someone who reported an eye problem but later selected no symptoms.
+
+```text
+397  flag_pupmot_no_symptoms_contradicts =
+398    !is.na(compass31raw) &
+399    compass31raw == 1 &
+400    (
+401      (!is.na(compass27) & compass27 > 0) |
+402      (!is.na(compass29) & compass29 > 0)
+403    ),
+```
+
+The strict calculation changes the answered eye questions to zero for scoring. The original columns stay intact.
+
+```text
+728  compass27_strict = dplyr::case_when(
+729    flag_pupmot_no_symptoms_contradicts &
+730      !is.na(compass27) ~ 0,
+731  
+732    TRUE ~ compass27
+733  ),
+734  
+735  compass29_strict = dplyr::case_when(
+736    flag_pupmot_no_symptoms_contradicts &
+737      !is.na(compass29) ~ 0,
+738  
+739    TRUE ~ compass29
+740  ),
+```
+
+Once both answers count as zero, the calculation skips the severity questions. Q31 also contributes zero in this example.
+
+```text
+744  compass27_strict == 0 &
+745    compass29_strict == 0 ~
+746    (
+747      compass27_strict +
+748      compass29_strict +
+749      compass31_rs
+750    ) * (5 / 15),
+```
+
+The completion indicator checks only the usual total. It does not tell us whether the strict result is reliable.
+
+```text
+828  df_COMPASS$compass_score_complete_yn <-
+829    dplyr::case_when(
+830      df_COMPASS$compass_data_available_yn == 0 ~
+831        NA_integer_,
+832  
+833      !is.na(df_COMPASS$compass_tot) ~ 1L,
+834  
+835      TRUE ~ 0L
+836    )
+```
+:::
+
+## R04 · Moderate priority · Conflicting answers can go unnoticed
+
+One test record said no to skin color changes but had a check for hands and an answer about how the changes progressed. The function gave zero with no warning. We cannot tell which answer the person meant from the form alone.
+
+**Suggested change.** Check for follow-up answers after a no or a blank first answer. Ignore unchecked boxes that default to zero. Test every follow-up path after changing or clearing the first answer.
+
+::: {.callout-note collapse="true"}
+## See why this conflict is missed
+
+The check for a missing location starts only when Q5 is yes.
+
+```text
+337  flag_vasmot_yes_no_location =
+338    !is.na(compass5) &
+339    compass5 == 1 &
+340    (
+```
+
+The check for blank boxes also requires yes. Neither check addresses a no with an answer still present.
+
+```text
+416  flag_vasmot_missing_location =
+417    !is.na(compass5) &
+418    compass5 == 1 &
+419    (
+420      is.na(compass6cat___1) |
+421      is.na(compass6cat___2)
+422    ),
+```
+
+A no immediately gives zero, even when a later answer suggests otherwise.
+
+```text
+550  compass_vasmot = dplyr::case_when(
+551    compass5 == 0 ~ 0,
+```
+:::
+
+## R05 · Moderate priority · The old scores disappear from the results
+
+The original input stays intact. The table returned by the function replaces the old calculated scores, so it becomes harder to compare the old and new numbers side by side.
+
+**Suggested change.** Offer an option to keep the old score, new score, difference and scoring version together. Test with a recognizable old score and check that both values survive.
+
+::: {.callout-note collapse="true"}
+## See how the output table is built
+
+The function protects columns holding original answers by taking them off the removal list.
+
+```text
+312  # Protect mapped raw response columns from removal.
+313  
+314  vars_Remove <- setdiff(
+315    vars_Remove,
+316    unname(column_map)
+317  )
+318  
+```
+
+The minus sign drops listed columns from the returned table, including old scores.
+
+```text
+1045  df_Output <- dplyr::select(
+1046    data,
+1047    -dplyr::any_of(vars_Remove)
+1048  )
+```
+
+The function then adds the newly calculated columns.
+
+```text
+1050  df_Output <- dplyr::bind_cols(
+1051    df_Output,
+1052    df_COMPASS[vars_Output]
+1053  )
+```
+:::
+
+A score can look complete even when two answers disagree. A blank form can also have no warnings. Neither completeness nor absence of flags proves usability. Two unchecked boxes after a yes to Q5 cannot by itself distinguish an unselected control from a response about another body site. Confirm survey settings and history. Q11 and Q31 refer to symptom course, so a current negative and a past symptom need not be contradictory. Review time frames before excluding a record.
+
+# Which scores should we use?
+
+A sensitivity analysis repeats the analysis with a different rule for including scores. That lets us see whether the conclusions depend on uncertain answers. Start with scores we trust. Then repeat the analysis with one clearly stated assumption at a time. These are proposed study rules.
+
+**For the analysis team.** Retain a row per record, event, repeat instance and domain, plus one total row. Preserve raw input, original score, recalculated candidate, analysis score, quality, all reason codes, affected items, finding IDs, correction indicator, assumption ID and scorer version. Use stable keys and verify uniqueness before attaching results.
+
+| Quality | Decision | Examples |
+|---|---|---|
+| Trusted | Use in primary and sensitivity sets | Verified complete answers, valid skips, deterministic C01–C03 corrections |
+| Conditional | Use only under a named assumption with an explicit candidate | Confirmed Q5=yes with 0/0 and complete Q7, if study team accepts zero selected sites while retaining Q5 and Q7 |
+| Unresolved | Hold for review | Unknown coding, stale children, inconsistent histories, unclear checkbox provenance |
+| Unscorable | Withhold score for this export | Required answer missing with no defensible derivation, missing domain or unavailable form |
+
+For the total, check all six areas. If any required score is missing, leave the total blank. If an answer needs review, hold the total for review too. If any score depends on an assumption, use the total only in an analysis that accepts that assumption. Never scale up five scores to stand in for six.
+
+Keep a note of every reason a score was held back. Mark a completely blank form separately as `NoForm`. A score corrected using complete original answers can still be trusted.
+
+## Worked filters
+
+In this example, two people have valid answers that the old formulas mishandled. A third reported skin color changes but selected neither hands nor feet. Suppose we verified that the boxes really were left unchecked. We can repeat the analysis counting the reported changes and their course, with no extra points for location. The strict calculation would instead give the entire area zero. We assigned the review decisions by hand for this example.
+
+```{r}
+#| label: SensitivityExamples
+#| echo: true
+df_Demo <- df_Probe[c(5,6,7,4,8),]
+df_Demo$compass7raw[3] <- 1
+df_Demo$case_id[3] <- "Verified neither site"
+df_Demo <- ScoreCOMPASS31(df_Demo)
+df_Review <- data.frame(
+  Case = df_Demo$case_id,
+  Candidate = df_Demo$compass_tot,
+  Quality = c("Trusted","Trusted","Conditional","Unresolved","Unscorable"),
+  Reason = c("C03 BothSites","C02 BothBowel","ReviewedNeitherSite","R04 StaleChild","R03 MissingSeverity"),
+  Assumption = c(NA,NA,"RetainQ5Q7",NA,NA),
+  BladderQuality = rep("Trusted",5))
+df_Primary <- df_Review %>% filter(Quality == "Trusted", !is.na(Candidate))
+df_Sensitivity <- df_Review %>%
+  filter(!is.na(Candidate), Quality == "Trusted" |
+    (Quality == "Conditional" & Assumption == "RetainQ5Q7"))
+df_Bladder <- df_Review %>% filter(BladderQuality == "Trusted")
+stopifnot(nrow(df_Primary) == 2, nrow(df_Sensitivity) == 3, nrow(df_Bladder) == 5)
+kable(df_Review,digits = 3)
+```
+
+The main analysis includes **`r nrow(df_Primary)` of 5** made-up cases. Allowing the extra assumption increases that to **`r nrow(df_Sensitivity)` of 5**. All **`r nrow(df_Bladder)`** remain eligible for bladder-only analysis. These counts demonstrate policy only.
+
+# What to do next
+
+1. Freeze a copy of the original export, dictionary and deployment history before replacing any calculated fields. Retain both Q6 indicators. Check if older versions used different codes or display logic.
+2. Correct C01–C03 in a test project and verify the six routes, blank parents and backtracking before deployment. Compare expected values against actual test exports, including both positive bowel answers.
+3. Add R01–R05 protections and promote these synthetic cases to automated tests. Keep the existing standard arithmetic. Document any study-specific assumptions separately.
+4. In a later participant audit, compare original versus new domain scores and totals by version and visit. Report missing IDs, duplicate keys, unmatched records, added rows and variables, reasons for exclusions and changes in estimates under each sensitivity set. No such frequency or bias estimate can be inferred from this review.
+
+# Reproducibility
+
+```{r}
+#| label: Reproducibility
+# save.image()
+print(sessionInfo())
+```
+
